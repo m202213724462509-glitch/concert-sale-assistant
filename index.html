@@ -1,0 +1,104 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>演唱会抢票助手</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#151322;color:#faf7ff;font:16px system-ui,sans-serif}main{max-width:600px;margin:7vh auto;padding:24px}h1{font-size:clamp(32px,7vw,50px)}form,section{background:#25223a;border-radius:20px;padding:24px;margin-bottom:16px}label{display:block;margin-bottom:16px}input{display:block;width:100%;padding:12px;margin-top:6px;background:#151322;color:inherit;color-scheme:dark;border:1px solid #8980a0;border-radius:9px;font:inherit}button,a{display:inline-block;padding:12px 16px;background:#dbc8ff;color:#25163a;border:0;border-radius:9px;font:inherit;font-weight:700;text-decoration:none;cursor:pointer}output{font-size:36px;font-weight:800;font-variant-numeric:tabular-nums}small{color:#d9d1e8}h2{overflow-wrap:anywhere}
+</style>
+<main>
+<h1>演唱会抢票助手</h1>
+<form id="setup">
+<label>演出名称<input name="concert" required maxlength="120"></label>
+<label>官方购票链接<input name="link" type="url" required placeholder="https://"></label>
+<label>开售时间（本机时区）<input name="sale" type="datetime-local" step="1" required></label>
+<label><input name="autoOpen" type="checkbox" value="yes" checked style="display:inline;width:auto"> 到点自动打开官方购票页</label>
+<button>保存并启动</button>
+<p id="error" role="alert" hidden></p>
+</form>
+<section id="card" hidden>
+<h2 id="name"></h2>
+<output id="count" aria-live="off"></output>
+<p id="status" role="status"></p>
+<a id="entry" target="_blank" rel="noopener noreferrer">打开官方购票页 ↗</a>
+</section>
+<small>请保持页面打开、设备唤醒。自动打开会在当前标签页跳转。选座、下单和付款在购票平台完成。</small>
+</main>
+<script>
+const get = id => document.getElementById(id);
+const form = get('setup');
+const storageKey = 'concert-reminder';
+let deadline, audio, announced, redirect;
+
+function tick() {
+  if (deadline === undefined) return;
+  const seconds = Math.max(0, Math.ceil((deadline - Date.now()) / 1000));
+  const parts = [Math.floor(seconds / 3600), Math.floor(seconds / 60) % 60, seconds % 60];
+  get('count').textContent = parts.map(n => String(n).padStart(2, '0')).join(':');
+  if (seconds > 0 || announced) return;
+  announced = true;
+  get('status').textContent = '已到开售时间，请前往购票平台。';
+  if (redirect) {
+    window.location.assign(redirect);
+    return;
+  }
+  if (audio?.state !== 'running') return;
+  const tone = audio.createOscillator();
+  const gain = audio.createGain();
+  tone.frequency.value = 740;
+  gain.gain.value = 0.16;
+  tone.connect(gain).connect(audio.destination);
+  tone.start();
+  tone.stop(audio.currentTime + 0.7);
+}
+
+function configure({concert, link, sale, autoOpen}, restore = false) {
+  const url = new URL(link);
+  const timestamp = new Date(sale).getTime();
+  if (!['https:', 'http:'].includes(url.protocol) || !Number.isFinite(timestamp) || !concert.trim()) {
+    throw new Error('请输入演出名称、开售时间和有效的购票链接。');
+  }
+  deadline = timestamp;
+  announced = restore && timestamp <= Date.now();
+  redirect = autoOpen === 'yes' ? url.href : undefined;
+  get('card').hidden = false;
+  get('name').textContent = concert.trim();
+  get('entry').href = url.href;
+  get('status').textContent = announced ? '已到开售时间，请前往购票平台。' : '等待开售';
+  tick();
+}
+
+form.addEventListener('submit', event => {
+  event.preventDefault();
+  const config = Object.fromEntries(new FormData(form));
+  const error = get('error');
+  error.hidden = true;
+  try { configure(config); }
+  catch {
+    error.textContent = '请输入演出名称、开售时间和有效的 HTTP 或 HTTPS 购票链接。';
+    error.hidden = false;
+    return;
+  }
+  try { localStorage.setItem(storageKey, JSON.stringify(config)); }
+  catch {
+    error.textContent = '当前浏览器无法保存设置，倒计时仍会在本页运行。';
+    error.hidden = false;
+  }
+  try {
+    audio ??= new AudioContext();
+    audio.resume().catch(() => {});
+  } catch {}
+});
+
+try {
+  const saved = JSON.parse(localStorage.getItem(storageKey));
+  if (saved) {
+    configure(saved, true);
+    for (const key of ['concert', 'link', 'sale']) form.elements.namedItem(key).value = saved[key];
+    form.elements.namedItem('autoOpen').checked = saved.autoOpen === 'yes';
+  }
+} catch {}
+setInterval(tick, 200);
+document.addEventListener('visibilitychange', tick);
+</script>
+</html>
